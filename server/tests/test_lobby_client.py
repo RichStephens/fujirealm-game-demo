@@ -53,7 +53,7 @@ class LobbyClientTest(unittest.TestCase):
             base_url=f"http://127.0.0.1:{self.server.server_port}",
             game="FujiRealm Demo",
             creator_id=0x3022,
-            app_id=0x02,
+            app_id=0x0E,
             server="The Realm",
             region="us",
             server_url="tcp://fujinet.online:9010",
@@ -75,7 +75,7 @@ class LobbyClientTest(unittest.TestCase):
     def test_payload_contains_expected_fields(self):
         payload = self.config.payload(4, "online")
         self.assertEqual(payload["game"], "FujiRealm Demo")
-        self.assertEqual(payload["appkey"], 0x02)
+        self.assertEqual(payload["appkey"], 0x0E)
         self.assertEqual(payload["serverurl"], "tcp://fujinet.online:9010")
         self.assertEqual(payload["curplayers"], 4)
         self.assertEqual(payload["clients"], [
@@ -86,7 +86,7 @@ class LobbyClientTest(unittest.TestCase):
         self.assertTrue(self.publisher.publish(2, "online"))
         method, path, payload = _LobbyHandler.requests[-1]
         self.assertEqual((method, path), ("POST", "/server"))
-        self.assertEqual(payload["appkey"], 0x02)
+        self.assertEqual(payload["appkey"], 0x0E)
         self.assertEqual(payload["curplayers"], 2)
         self.assertEqual(payload["status"], "online")
         self.assertEqual(payload["clients"], self.config.payload(2, "online")["clients"])
