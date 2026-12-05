@@ -1,34 +1,70 @@
 #include "rt_state.h"
 #include <cmoc.h>
 
-/* CRC-16/CCITT-FALSE computed bit by bit (a table version needs 512 bytes
- * the CoCo game cannot spare), in assembly with the CRC held in D. */
+/* CRC-16/CCITT-FALSE computed bit by bit, unrolled (a table version needs
+ * 512 bytes the CoCo game cannot spare), in assembly with the CRC held in D. */
 unsigned rt_crc16(const unsigned char *data, unsigned char len)
 {
     unsigned crc;
 
     asm {
-        pshs y
         ldx :data
         ldd #$FFFF
         tst :len
         beq rt_crc_done
 rt_crc_byte:
         eora ,x+
-        ldy #8
-rt_crc_bit:
         lslb
         rola
-        bcc rt_crc_next
+        bcc rt_crc_b0
         eora #$10
         eorb #$21
-rt_crc_next:
-        leay -1,y
-        bne rt_crc_bit
+rt_crc_b0:
+        lslb
+        rola
+        bcc rt_crc_b1
+        eora #$10
+        eorb #$21
+rt_crc_b1:
+        lslb
+        rola
+        bcc rt_crc_b2
+        eora #$10
+        eorb #$21
+rt_crc_b2:
+        lslb
+        rola
+        bcc rt_crc_b3
+        eora #$10
+        eorb #$21
+rt_crc_b3:
+        lslb
+        rola
+        bcc rt_crc_b4
+        eora #$10
+        eorb #$21
+rt_crc_b4:
+        lslb
+        rola
+        bcc rt_crc_b5
+        eora #$10
+        eorb #$21
+rt_crc_b5:
+        lslb
+        rola
+        bcc rt_crc_b6
+        eora #$10
+        eorb #$21
+rt_crc_b6:
+        lslb
+        rola
+        bcc rt_crc_b7
+        eora #$10
+        eorb #$21
+rt_crc_b7:
         dec :len
-        bne rt_crc_byte
+        lbne rt_crc_byte
 rt_crc_done:
-        puls y
         std :crc
     }
     return crc;
@@ -37,25 +73,51 @@ rt_crc_done:
 unsigned char rt_cobs_decode(const unsigned char *in, unsigned char in_len,
                              unsigned char *out)
 {
-    unsigned char read = 0;
-    unsigned char write = 0;
-    unsigned char code;
-    unsigned char count;
+    unsigned char run; /* data bytes after the code byte */
+    unsigned char n;
 
-    while (read < in_len) {
-        code = in[read++];
-        if (code == 0 || (unsigned)read + code - 1 > in_len) {
-            return 0;
-        }
-        count = code - 1;
-        while (count-- != 0) {
-            out[write++] = in[read++];
-        }
-        if (code != 0xFF && read < in_len) {
-            out[write++] = 0;
-        }
+    /* in_len counts down the bytes left. */
+    asm {
+        pshs y
+        ldx :in
+        ldy :out
+cobs_next:
+        tst :in_len
+        beq cobs_done
+        ldb ,x+
+        beq cobs_fail
+        dec :in_len
+        decb
+        stb :run
+        cmpb :in_len
+        bhi cobs_fail
+        lda :in_len
+        suba :run
+        sta :in_len
+        tstb
+        beq cobs_zero
+cobs_copy:
+        lda ,x+
+        sta ,y+
+        decb
+        bne cobs_copy
+cobs_zero:
+        lda :run
+        cmpa #$FE
+        beq cobs_next
+        tst :in_len
+        beq cobs_done
+        clr ,y+
+        bra cobs_next
+cobs_fail:
+        ldy :out
+cobs_done:
+        tfr y,d
+        subd :out
+        stb :n
+        puls y
     }
-    return write;
+    return n;
 }
 
 unsigned char rt_cobs_encode(const unsigned char *in, unsigned char in_len,
@@ -489,12 +551,9 @@ unsigned char rt_apply(struct rt_state *state, unsigned char *terrain,
         return RTS_INVALID;
     }
     /* Re-pad the stripped trailing zeros into a fixed workspace. */
-    for (i = 0; i < raw_len - 2; ++i) {
-        w[i] = raw[i];
-    }
-    for (i = raw_len - 2; i < RTS_WORKSPACE; ++i) {
-        w[i] = 0;
-    }
+    i = raw_len - 2;
+    memcpy(w, raw, i);
+    memset(w + i, 0, RTS_WORKSPACE - i);
 
     switch (w[2]) {
     case RTS_WORLD_STATE:

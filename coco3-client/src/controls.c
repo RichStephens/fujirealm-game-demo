@@ -136,7 +136,8 @@ void controls_poll(void)
 }
 
 /* Joystick reads use the DAC and its mux, so the sound FIRQ is held off and
- * the mux is put back on the DAC after. */
+ * the mux is put back on the DAC after. The ROM routine also switches sound
+ * off ($FF23 bit 3). */
 static const unsigned char *read_sticks(void)
 {
     const unsigned char *pos;
@@ -145,6 +146,7 @@ static const unsigned char *read_sticks(void)
     pos = readJoystickPositions();
     *(unsigned char *)0xFF01 &= 0xF7;
     *(unsigned char *)0xFF03 &= 0xF7;
+    *(unsigned char *)0xFF23 |= 0x08;
     INTS_RESTORE();
     return pos;
 }

@@ -16,6 +16,13 @@
 #define LIVE_ENC_CAP 72
 
 #define LIVE_POLL_TICKS 1
+/* With proceed: status-poll anyway after this long without one. */
+#define LIVE_FALLBACK_TICKS 30
+/* Unannounced fallback hits in a row before proceed is given up on. */
+#define LIVE_PROCEED_MISSES 3
+/* Firmware toggles proceed every 2 * rate ms while data waits; its ESP32
+ * default of 100 would add up to 200 ms of latency. */
+#define LIVE_PROCEED_RATE_MS 8
 #define LIVE_COMMIT_RETRY_TICKS 30
 #define LIVE_RESYNC_RETRY_TICKS 60
 #define LIVE_SILENCE_TICKS 300
@@ -50,6 +57,8 @@ static unsigned commit_at;
 static unsigned last_poll;
 static unsigned last_rx;
 static unsigned char net_unit;
+static unsigned char live_use_proceed;
+static unsigned char proceed_misses;
 
 static unsigned char rx_buf[LIVE_RX_MAX];
 static unsigned char rx_enc[LIVE_ENC_CAP];
@@ -202,9 +211,9 @@ static void on_map_change(void)
     resync_at = getTimer();
 }
 
-static void on_frame(void)
+static void on_frame(const unsigned char *enc, unsigned char len)
 {
-    unsigned char raw_len = rt_cobs_decode(rx_enc, rx_enc_len, rx_raw);
+    unsigned char raw_len = rt_cobs_decode(enc, len, rx_raw);
     unsigned char applied;
 
     applied = rt_apply(&live_game, live_terrain.tiles, live_terrain.origin_x,
@@ -237,19 +246,57 @@ static void on_frame(void)
     }
 }
 
-static void feed_byte(unsigned char b)
+/* The first zero byte in [p, end), or end. */
+static const unsigned char *find_zero(const unsigned char *p,
+                                      const unsigned char *end)
 {
-    if (b != 0) {
-        if (rx_enc_len < LIVE_ENC_CAP) {
-            rx_enc[rx_enc_len++] = b;
-        } else {
-            rx_enc_len = 0;
-        }
-        return;
+    asm {
+        ldx :p
+find_zero_loop:
+        cmpx :end
+        beq find_zero_done
+        lda ,x+
+        bne find_zero_loop
+        leax -1,x
+find_zero_done:
+        stx :p
     }
-    if (rx_enc_len != 0) {
-        on_frame();
-        rx_enc_len = 0;
+    return p;
+}
+
+/* Splits received bytes at the zero delimiters. A frame that lies whole in
+ * the buffer is decoded in place; rx_enc only joins one split across reads. */
+static void feed(const unsigned char *p, unsigned len)
+{
+    const unsigned char *end = p + len;
+    const unsigned char *z;
+    unsigned n;
+
+    while (p != end) {
+        z = find_zero(p, end);
+        n = (unsigned)(z - p);
+        if (rx_enc_len == 0 && z != end) {
+            if (n != 0 && n <= LIVE_ENC_CAP) {
+                on_frame(p, (unsigned char)n);
+            }
+        } else {
+            if (n > (unsigned)(LIVE_ENC_CAP - rx_enc_len)) {
+                rx_enc_len = 0;
+            } else {
+                memcpy(rx_enc + rx_enc_len, p, n);
+                rx_enc_len += (unsigned char)n;
+            }
+            if (z != end) {
+                if (rx_enc_len != 0) {
+                    on_frame(rx_enc, rx_enc_len);
+                }
+                rx_enc_len = 0;
+            }
+        }
+        if (z == end) {
+            break;
+        }
+        p = z + 1;
     }
 }
 
@@ -293,6 +340,12 @@ unsigned char live_connect(const char *host, unsigned long token)
         network_close(spec);
         return 0;
     }
+    proceed_misses = 0;
+    live_use_proceed = 0;
+    if (network_has_proceed()) {
+        live_use_proceed = 1;
+        network_set_interrupt_rate(spec, LIVE_PROCEED_RATE_MS);
+    }
     return 1;
 }
 
@@ -305,11 +358,17 @@ void live_pump(void)
 {
     NetworkStatus st;
     uint16_t got;
-    uint16_t i;
     unsigned char reads = 0;
+    unsigned char announced = 0;
     unsigned now = getTimer();
 
-    if ((unsigned)(now - last_poll) < LIVE_POLL_TICKS) {
+    if (live_use_proceed) {
+        if (network_proceed()) {
+            announced = 1;
+        } else if ((unsigned)(now - last_poll) < LIVE_FALLBACK_TICKS) {
+            return;
+        }
+    } else if ((unsigned)(now - last_poll) < LIVE_POLL_TICKS) {
         return;
     }
     last_poll = now;
@@ -325,15 +384,23 @@ void live_pump(void)
         if (st.avail < LIVE_RX_MAX) {
             got = st.avail;
         }
-        network_bus_read((unsigned char)(FUJI_DEVICEID_NETWORK + net_unit - 1),
-                         rx_buf, got);
+        if (network_bus_read(
+                (unsigned char)(FUJI_DEVICEID_NETWORK + net_unit - 1), rx_buf,
+                got) != got) {
+            break;
+        }
         ++reads;
         last_rx = now;
-        for (i = 0; i < got; ++i) {
-            feed_byte(rx_buf[i]);
-        }
+        feed(rx_buf, got);
         if (got < LIVE_RX_MAX) {
             break;
+        }
+    }
+    if (live_use_proceed && reads != 0) {
+        if (announced) {
+            proceed_misses = 0;
+        } else if (++proceed_misses >= LIVE_PROCEED_MISSES) {
+            live_use_proceed = 0;
         }
     }
 

@@ -1,4 +1,6 @@
 #include "player.h"
+#include "tiles.h"
+#include "art.h"
 #include "live.h"
 
 /* World limits the server enforces on player steps. */
@@ -345,4 +347,176 @@ void player_snap(unsigned char x, unsigned char y)
                         live_terrain.origin_x, RTS_WINDOW_W - VIEW_COLS);
     view_y = clamp_view(y >= VIEW_ROWS / 2 ? y - VIEW_ROWS / 2 : 0,
                         live_terrain.origin_y, RTS_WINDOW_H - VIEW_ROWS);
+}
+
+/* The glide's first frame sits this far back toward the old cell, then
+ * closes by the step each frame (Atari: 8 then 3 color clocks, 16 then 6
+ * lines). X in bytes (2 pixels), Y in lines. */
+#define GLIDE_X 5
+#define GLIDE_X_STEP 3
+#define GLIDE_Y 10
+#define GLIDE_Y_STEP 6
+
+unsigned char glide_on = 0;
+unsigned char glide_img = 0;
+unsigned char gp_x, gp_y, gp_src, gp_dx, gp_dy, gp_w, gp_h;
+
+/* Offset left on each axis, and whether it is toward the lower cell. */
+static unsigned char g_mx = 0;
+static unsigned char g_my = 0;
+static unsigned char g_negx = 0;
+static unsigned char g_negy = 0;
+static unsigned char g_valid = 0;
+static unsigned char g_sx = 0; /* screen cell last frame */
+static unsigned char g_sy = 0;
+static unsigned char g_px = 0;
+static unsigned char g_py = 0;
+
+static unsigned char glide_decay(unsigned char mag, unsigned char step)
+{
+    if (mag > step) {
+        return (unsigned char)(mag - step);
+    }
+    return 0;
+}
+
+static void glide_update(unsigned char sx, unsigned char sy)
+{
+    unsigned char ddx = (unsigned char)(sx - g_sx);
+    unsigned char ddy = (unsigned char)(sy - g_sy);
+    unsigned char seeded = 0;
+
+    if (!g_valid || (unsigned char)(ddx + 1) > 2 ||
+        (unsigned char)(ddy + 1) > 2) {
+        g_mx = 0;
+        g_my = 0;
+    } else {
+        if (ddx != 0) {
+            g_mx = GLIDE_X;
+            g_negx = 0;
+            if (ddx == 1) {
+                g_negx = 1;
+            }
+            seeded = 1;
+        }
+        if (ddy != 0) {
+            g_my = GLIDE_Y;
+            g_negy = 0;
+            if (ddy == 1) {
+                g_negy = 1;
+            }
+            seeded = 1;
+        }
+        if (!seeded) {
+            g_mx = glide_decay(g_mx, GLIDE_X_STEP);
+            g_my = glide_decay(g_my, GLIDE_Y_STEP);
+        }
+    }
+    g_sx = sx;
+    g_sy = sy;
+    g_valid = 1;
+}
+
+static unsigned char a_cell, a_s, a_len, a_c;
+
+/* One axis of glide_part: segment seg of an n-unit sprite on cell p. */
+static void glide_axis(unsigned char seg, unsigned char mag, unsigned char neg,
+                       unsigned char n, unsigned char p)
+{
+    unsigned char len0 = n;
+
+    a_c = 0;
+    a_cell = p;
+    if (mag != 0) {
+        if (neg) {
+            len0 = mag;
+            a_c = (unsigned char)(n - mag);
+            a_cell = (unsigned char)(p - 1);
+        } else {
+            len0 = (unsigned char)(n - mag);
+            a_c = mag;
+        }
+    }
+    a_s = 0;
+    a_len = len0;
+    if (seg) {
+        ++a_cell;
+        a_s = len0;
+        a_len = (unsigned char)(n - len0);
+        a_c = 0;
+    }
+}
+
+unsigned char glide_part(unsigned char k)
+{
+    glide_axis(k & 1, g_mx, g_negx, TILE_W / 2, g_px);
+    gp_x = a_cell;
+    gp_src = a_s;
+    gp_w = a_len;
+    gp_dx = a_c;
+    glide_axis(k & 2, g_my, g_negy, TILE_H, g_py);
+    gp_y = a_cell;
+    gp_src += (unsigned char)(a_s * (TILE_W / 2));
+    gp_h = a_len;
+    gp_dy = a_c;
+    return gp_w != 0 && gp_h != 0;
+}
+
+static unsigned char g_cnt = 0; /* glide frames, for GLIDE_GHOST */
+
+void glide_player(unsigned char seen, unsigned char px, unsigned char py,
+                  unsigned char img)
+{
+    unsigned char k;
+
+    glide_on = 0;
+    if (!seen) {
+        g_valid = 0;
+        return;
+    }
+    glide_update((unsigned char)(px - view_x), (unsigned char)(py - view_y));
+    if (player_hit_timer & 1) {
+        return;
+    }
+    if (g_mx == 0 && g_my == 0) {
+        add_sprite(px, py, img);
+        return;
+    }
+    glide_on = 1;
+    glide_img = img;
+    g_px = px;
+    g_py = py;
+    ++g_cnt;
+    for (k = 0; k < 4; ++k) {
+        if (glide_part(k)) {
+            add_sprite(gp_x, gp_y, (unsigned char)(GLIDE_GHOST | (g_cnt & 15)));
+        }
+    }
+}
+
+/* Each part is mapped as redraw.c's paint_span maps its row. */
+void glide_draw_buffer(unsigned vx, unsigned vy, unsigned char base)
+{
+    unsigned char k;
+    unsigned ofs;
+    unsigned char block;
+
+    for (k = 0; k < 4; ++k) {
+        if (!glide_part(k) || (unsigned)(gp_x - vx) >= PLAYFIELD_COLS ||
+            (unsigned)(gp_y - vy) >= PLAYFIELD_ROWS) {
+            continue;
+        }
+        ofs = (unsigned)(gp_y - vy) * TILE_ROW_BYTES;
+        block = (unsigned char)(base + (ofs >> 13));
+        *(unsigned char *)0xFFAC = block;
+        *(unsigned char *)0xFFAD = (unsigned char)(block + 1);
+        *(unsigned char *)0xFFAE = ART_BLOCK;
+        GFX_ENTER();
+        draw_sprite_part(GFX_WINDOW + (ofs & 0x1FFF) +
+                             (unsigned)gp_dy * BYTES_PER_ROW +
+                             (gp_x - vx) * (TILE_W / 2) + gp_dx,
+                         ART_IMAGE(GFX_WINDOW + 0x4000, glide_img) + gp_src,
+                         BYTES_PER_ROW, gp_w, gp_h);
+        GFX_LEAVE();
+    }
 }
