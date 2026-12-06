@@ -54,14 +54,60 @@ static void map_block(unsigned line)
     *(unsigned char *)0xFFAC = (unsigned char)(cur->base + (line >> 5));
 }
 
+static unsigned char tile_n;
+
+/* copy_tile for the rings' 256-byte rows. Inside the GFX bracket. */
+static void copy_tile256(unsigned char *dst, const unsigned char *src)
+{
+    asm {
+        pshs u,y
+        ldy :dst
+        ldu :src
+        lda #4
+        sta :tile_n
+tile_rows
+        pulu d,x
+        std ,y
+        stx 2,y
+        pulu d,x
+        std 4,y
+        stx 6,y
+        leay 256,y
+        pulu d,x
+        std ,y
+        stx 2,y
+        pulu d,x
+        std 4,y
+        stx 6,y
+        leay 256,y
+        pulu d,x
+        std ,y
+        stx 2,y
+        pulu d,x
+        std 4,y
+        stx 6,y
+        leay 256,y
+        pulu d,x
+        std ,y
+        stx 2,y
+        pulu d,x
+        std 4,y
+        stx 6,y
+        leay 256,y
+        dec :tile_n
+        bne tile_rows
+        puls u,y
+    }
+}
+
 /* The art is in slot 5, beside the ring block in slot 4. */
 static void put_tile(unsigned line, unsigned char col, unsigned char id)
 {
     map_block(line);
     *(unsigned char *)0xFFAD = ART_BLOCK;
     GFX_ENTER();
-    copy_tile(GFX_WINDOW + (line & 31) * 256 + col * (TILE_W / 2),
-              ART_TILE_IMAGE(GFX_WINDOW + 0x2000, id), 256);
+    copy_tile256(GFX_WINDOW + (line & 31) * 256 + col * (TILE_W / 2),
+                 ART_TILE_IMAGE(GFX_WINDOW + 0x2000, id));
     GFX_LEAVE();
 }
 
@@ -209,6 +255,36 @@ static void draw_mark(const struct sprite *m)
     }
 }
 
+/* Draws the gliding player, each part in both copies of its ring row. */
+static void draw_glide(void)
+{
+    unsigned char k;
+    unsigned char row;
+    unsigned line;
+
+    for (k = 0; k < 4; ++k) {
+        if (!glide_part(k)) {
+            continue;
+        }
+        row = (unsigned char)(gp_y % RING_ROWS);
+        line = (unsigned)row * TILE_H + gp_dy;
+        for (;;) {
+            map_block(line);
+            *(unsigned char *)0xFFAD = ART_BLOCK;
+            GFX_ENTER();
+            draw_sprite_part(GFX_WINDOW + (line & 31) * 256 +
+                                 (gp_x & 31) * (TILE_W / 2) + gp_dx,
+                             ART_IMAGE(GFX_WINDOW + 0x2000, glide_img) + gp_src,
+                             256, gp_w, gp_h);
+            GFX_LEAVE();
+            if (row >= MIRROR_ROWS || line >= RING_LINES) {
+                break;
+            }
+            line += RING_LINES;
+        }
+    }
+}
+
 /* Draws every marker of this frame that sits on cell (x, y), in list order. */
 static void draw_cell_marks(unsigned char x, unsigned char y)
 {
@@ -324,6 +400,9 @@ static void paint_ring(const unsigned char *terrain, unsigned ox, unsigned oy,
         for (i = 0; i < spr_next_n; ++i) {
             draw_mark(&spr_next[i]);
         }
+        if (glide_on) {
+            draw_glide();
+        }
         paint_hud(vx, vy, 1);
     } else {
         dirty_n = 0;
@@ -359,6 +438,9 @@ static void paint_ring(const unsigned char *terrain, unsigned ox, unsigned oy,
                     draw_cell_marks(x, y);
                 }
             }
+        }
+        if (glide_on) {
+            draw_glide();
         }
         if (cur->hud_line != line) {
             paint_hud(vx, vy, 1);

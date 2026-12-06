@@ -38,7 +38,7 @@ coco3-client/src/ovl_image.c
 coco3-client/src/art_image.c
 coco3-client/src/sound_data.c
 coco3-client/*.raw
-# fnlib.py's fujinet-lib-experimental checkout + build (cloned fresh, not
+# fnlib.py's fujinet-lib checkout + build (cloned fresh, not
 # vendored -- see coco3-client/Makefile)
 coco3-client/_cache/
 

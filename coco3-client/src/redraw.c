@@ -10,6 +10,8 @@ void ovl_region_start(void)
 }
 
 static unsigned char spr_rows;
+static unsigned char spr_w;
+static unsigned char spr_src_skip;
 static unsigned spr_skip;
 static unsigned char recolor_buf[ART_IMAGE_BYTES];
 /* Other players: the light blue tunic (12) turns red (11), its dark blue
@@ -26,6 +28,9 @@ void put_sprite(unsigned char *dst, const unsigned char *art,
     unsigned char i;
     unsigned char b;
 
+    if ((img & GLIDE_GHOST) == GLIDE_GHOST) {
+        return;
+    }
     if (img & ART_RECOLOR) {
         for (i = 0; i < ART_IMAGE_BYTES; ++i) {
             b = src[i];
@@ -39,15 +44,22 @@ void put_sprite(unsigned char *dst, const unsigned char *art,
 
 void draw_sprite(unsigned char *dst, const unsigned char *src, unsigned stride)
 {
-    spr_skip = stride - 8;
+    draw_sprite_part(dst, src, stride, 8, 16);
+}
+
+void draw_sprite_part(unsigned char *dst, const unsigned char *src,
+                      unsigned stride, unsigned char w, unsigned char h)
+{
+    spr_skip = stride - w;
+    spr_src_skip = 8 - w;
+    spr_w = w;
+    spr_rows = h;
     asm {
         pshs y
         ldx :src
         ldy :dst
-        lda #16
-        sta :spr_rows
 spr_row
-        ldb #8
+        ldb :spr_w
 spr_byte
         lda ,x+
         beq spr_adv
@@ -74,6 +86,8 @@ spr_adv
         leay 1,y
         decb
         bne spr_byte
+        ldb :spr_src_skip
+        abx
         ldd :spr_skip
         leay d,y
         dec :spr_rows
@@ -207,6 +221,9 @@ void draw_world(const unsigned char *terrain, unsigned origin_x,
             controls_poll();
             paint_span(i, 0, PLAYFIELD_COLS);
         }
+    }
+    if (glide_on) {
+        glide_draw_buffer(pt_vx, pt_vy, pt_base);
     }
     drawn_vx = pt_vx;
     drawn_vy = pt_vy;

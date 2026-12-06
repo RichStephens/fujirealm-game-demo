@@ -30,7 +30,7 @@ static const unsigned char facing_frame[RTS_FACE_COUNT] = {
 static unsigned sp_vx;
 static unsigned sp_vy;
 
-static void add_sprite(unsigned char x, unsigned char y, unsigned char img)
+void add_sprite(unsigned char x, unsigned char y, unsigned char img)
 {
     struct sprite *s;
 
@@ -87,11 +87,9 @@ unsigned char sprites_update(const struct rt_state *st, unsigned vx,
                                        (st->remotes[i].anim & 1))));
         }
     }
-    if (st->world_seen && !(player_hit_timer & 1)) {
-        add_sprite(px, py,
-                   (unsigned char)(ART_FIRST_PLAYER + facing_frame[facing & 7] +
-                                   (player_anim & 1)));
-    }
+    glide_player(st->world_seen, px, py,
+                 (unsigned char)(ART_FIRST_PLAYER + facing_frame[facing & 7] +
+                                 (player_anim & 1)));
     for (i = 0; i < RTS_MAX_TRACERS; ++i) {
         if (st->tracers[i].active) {
             add_sprite(st->tracers[i].x, st->tracers[i].y,

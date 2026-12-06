@@ -23,11 +23,12 @@ SERVER_HOST        ?= localhost
 HYBRID_SERVER_PORT ?= 9000
 LOGIN_SERVER_PORT  ?= 9010
 
-# FujiNet calls go through fujinet-lib-experimental, not the stable
-# fujinet-lib. fnlib.py (copied unmodified from MekkoGX) clones it into
-# _cache/, inside this tree so defoogi's container can see it, builds it, and
-# reports the include/lib variables below.
-FUJINET_LIB ?= https://github.com/RichStephens/fujinet-lib-experimental.git
+# fnlib.py (copied unmodified from MekkoGX) clones fujinet-lib into _cache/,
+# inside this tree so defoogi's container can see it, builds it, and reports
+# the include/lib variables below.
+FUJINET_LIB ?= https://github.com/FujiNetWIFI/fujinet-lib.git
+
+.DEFAULT_GOAL := all
 
 define _newline
 

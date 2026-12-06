@@ -4,8 +4,8 @@ A [CMOC](http://perso.b2b2c.ca/~sarrazip/dev/cmoc.html) C client for the
 Tandy Color Computer 3, drawn in 16×16 tiles and sprites in 16 colors.
 
 It speaks the same protocol as the other clients over a plain N: TCP
-connection through FujiNet's DriveWire interface (no netstream), polling for
-data.
+connection through FujiNet's DriveWire interface (no netstream), reading
+when the FujiNet signals data and polling where it cannot.
 
 ## What it needs
 
@@ -29,8 +29,8 @@ The output is `FUJIRLM3.dsk`. `make artview` builds `ARTVIEW.dsk`, a boot
 disk that shows every tile and sprite with its use. Like the other clients,
 the endpoint is baked in at build time; copy `config.mk.example` to
 `config.mk` to make it stick. A host saved from the setup screen (F2)
-overrides it at runtime. The first build clones and builds
-fujinet-lib-experimental into `_cache/`.
+overrides it at runtime. The first build clones and builds fujinet-lib into
+`_cache/`.
 
 The sound effects are defined in `tools/sound_gen.py`; `make sndtest` builds
 `SNDTEST.dsk`, a boot disk that plays each one.
